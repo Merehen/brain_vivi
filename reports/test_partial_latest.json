@@ -1,0 +1,16 @@
+{
+ "phase": "test",
+ "fingerprint": "394493fda15a6fca18621a583053fcf6991d159ec81698557150459857739c18",
+ "partial": true,
+ "results": {
+  "vivi.concepts:run_stream": {
+   "t_m090/final": {"ari": 0.9954785720439244, "ratio": 1.0125, "purity": 0.9995833333333334, "collapse_share": 0.0, "coverage": 1.0, "ok_share": 1.0, "accepted": true},
+   "t_m090/online": {"ari": 0.9971427093176175, "ratio": 1.0208333333333333, "purity": 0.9996641456440452, "collapse_share": 0.0, "coverage": 0.9935000000000002, "ok_share": 1.0, "accepted": true},
+   "t_m110/final": {"ari": 0.9822366765249425, "ratio": 1.0333333333333334, "purity": 0.9945999999999999, "collapse_share": 0.0, "coverage": 1.0, "ok_share": 1.0, "accepted": true, "n_seeds": 30},
+   "t_m110/online": {"ari": 0.9820221949126394, "ratio": 1.0433333333333334, "purity": 0.9942349132711458, "collapse_share": 0.0, "coverage": 0.9953333333333332, "ok_share": 1.0, "accepted": true, "n_seeds": 30},
+   "t_m135/final": {"ari": 0.9638360594208983, "ratio": 1.0055555555555555, "purity": 0.9854444444444445, "collapse_share": 0.0, "coverage": 1.0, "ok_share": 1.0, "accepted": true, "n_seeds": 30},
+   "t_m135/online": {"ari": 0.9647079338404151, "ratio": 1.0, "purity": 0.9851721648038174, "collapse_share": 0.0, "coverage": 0.9902222222222223, "ok_share": 1.0, "accepted": true, "n_seeds": 30}
+  }
+ },
+ "progress": {"note": "t_m145 in progress at transfer time"}
+}
