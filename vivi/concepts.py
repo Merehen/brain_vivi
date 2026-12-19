@@ -1,4 +1,4 @@
-"""Движок понятий (этап 1, версия 3).
+"""Движок понятий (этап 1, версия 3.1).
 
 Сырые наблюдения хранятся как эпизодическая память. Понятия — вывод из
 эпизодов, а не отдельное хранилище: любое слияние и расщепление обратимо,
@@ -11,11 +11,13 @@
 Так малые виды не подгоняют дисперсию (защита от слияния при дисбалансе),
 а крупные с разным масштабом — получают свой.
 
-Онлайн: пришедшая точка либо относится к известному понятию (если Махаланобис
-укладывается в квантиль хи-квадрат уровня 1 - 1/(n+1)), либо остаётся «не
-знаю» (id = -1) — временных понятий не создаётся. Консолидация запускается
-при удвоении числа эпизодов или когда накопилось d+1 непонятых точек (меньше
-не оценить понятие).
+Онлайн: расстояние Махаланобиса считается в tied-метрике (z_raw, без деления
+на s_k). Одна и та же метрика для всех понятий — крупные с s_k≫1 не получают
+искусственно заниженного расстояния и не поглощают малые. Порог — квантиль
+хи-квадрат уровня 1 - 1/(n+1). Неуверенные точки: id = -1.
+
+Консолидация: warm start от предыдущих центров (если есть) — меньше рестартов
+и быстрее сходимость EM. Триггер: удвоение эпизодов или d+1 непонятых точек.
 
 Подобранных под мир констант нет. Вычислительные допуски: _TOL, _ITERS,
 _FLOOR, _RESTARTS; перебор k прекращается, когда k вдвое превысил лучший.
@@ -29,6 +31,7 @@ _TOL = 1e-7
 _ITERS = 200
 _FLOOR = 1e-9
 _RESTARTS = 3
+_RESTARTS_WARM = 1
 
 
 def _kpp(X, k, rng):
@@ -54,9 +57,17 @@ def _ll(L):
     return float((mx[:, 0] + np.log(np.exp(L - mx).sum(1))).sum()), mx
 
 
-def _em(X, k, rng, scaled):
+def _em(X, k, rng, scaled, init_mu=None):
     n, d = X.shape
-    mu = _kpp(X, k, rng)
+    if init_mu is not None and len(init_mu) > 0:
+        mu = np.empty((k, d))
+        m = min(k, len(init_mu))
+        mu[:m] = init_mu[:m]
+        if k > m:
+            mu[m:] = _kpp(X, k - m, rng)
+        mu = mu + rng.normal(0, 1e-4, mu.shape)
+    else:
+        mu = _kpp(X, k, rng)
     v = np.maximum(X.var(0), _FLOOR)
     s = np.ones(k); pi = np.full(k, 1.0 / k)
     prev = -np.inf
@@ -89,23 +100,23 @@ def _em(X, k, rng, scaled):
     return _ll(L)[0], mu, v, s, pi
 
 
-def fit(X, rng=None):
+def fit(X, rng=None, prev_mu=None):
     """Возвращает (labels, mu, v, s, pi, scaled).
 
     Обе семьи (tied и tied+масштаб) сравниваются по BIC.
-    В семье с масштабом s_k оценивается только при nk >= 2*d,
-    иначе s_k = 1 — малые понятия не подгоняют дисперсию.
+    prev_mu: центры прошлой консолидации для warm start.
     """
     rng = rng or np.random.default_rng(0)
     n, d = X.shape
     kmax = max(1, n // (d + 1))
     best = None
+    n_restarts = _RESTARTS_WARM if prev_mu is not None else _RESTARTS
     for scaled in (False, True):
         sbest = None
         for k in range(1, kmax + 1):
             cand = None
-            for _ in range(_RESTARTS):
-                r = _em(X, k, rng, scaled)
+            for _ in range(n_restarts):
+                r = _em(X, k, rng, scaled, init_mu=prev_mu)
                 if cand is None or r[0] > cand[0]:
                     cand = r
             ll, mu, v, s, pi = cand
@@ -142,7 +153,8 @@ class ConceptEngine:
         d = len(x)
         cid = -1
         if self.mu is not None:
-            z = (((x - self.mu) ** 2 / self.v).sum(1)) / self.s
+            # Tied-метрика: без деления на s_k
+            z = ((x - self.mu) ** 2 / self.v).sum(1)
             j = int(z.argmin())
             if z[j] <= chi2.ppf(1 - 1.0 / (n + 1), d):
                 cid = int(self.cid[j])
@@ -158,7 +170,8 @@ class ConceptEngine:
         X = np.array(self.X)
         if len(X) < X.shape[1] + 1:
             return
-        lab, mu, v, s, pi, scaled = fit(X, self.rng)
+        prev_mu = self.mu
+        lab, mu, v, s, pi, scaled = fit(X, self.rng, prev_mu=prev_mu)
         old = np.array(self.ids)
         new_u = np.unique(lab); old_u = np.unique(old[old >= 0])
         mapping = {}
@@ -171,7 +184,7 @@ class ConceptEngine:
         for nu in new_u:
             if nu not in mapping:
                 mapping[nu] = self.next_id; self.next_id += 1
-        self.next_id = max(self.next_id, max(mapping.values()) + 1)
+        self.next_id = max(self.next_id, max(mapping.values()) + 1) if mapping else self.next_id
         self.ids = [mapping[l] for l in lab]
         self.mu = mu[new_u]; self.v = v; self.s = s[new_u]
         self.cid = np.array([mapping[k] for k in new_u])
