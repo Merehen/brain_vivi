@@ -1,0 +1,9 @@
+{
+  "addition_discovered": true,
+  "multiplication_discovered": true,
+  "transitive_discovered": true,
+  "addition_accuracy": 1.0,
+  "multiplication_accuracy": 1.0,
+  "transitive_accuracy": 1.0,
+  "all_pass": true
+}

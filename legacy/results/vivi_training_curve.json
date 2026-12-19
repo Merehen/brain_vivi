@@ -1,0 +1,12 @@
+{
+  "learning_curve": [
+    {"phase": 1, "name": "entity names", "nodes": 16},
+    {"phase": 2, "name": "facts", "edges": 21},
+    {"phase": 3, "name": "questions test", "accuracy": 1.0, "correct": 8, "total": 8},
+    {"phase": 4, "name": "error correction", "learned_from_error": true},
+    {"phase": 5, "name": "distiller", "discovered": 9},
+    {"phase": 6, "name": "transfer", "accuracy": 1.0, "correct": 3, "total": 3}
+  ],
+  "final_accuracy": 1.0,
+  "all_pass": true
+}

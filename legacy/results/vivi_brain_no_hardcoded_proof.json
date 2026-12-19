@@ -1,0 +1,8 @@
+{
+  "test_a_silent_before": true,
+  "test_b_answers_from_memory": true,
+  "test_c_db_retrieval": true,
+  "test_d_transfer": true,
+  "test_e_curiosity_gaps": true,
+  "all_pass": true
+}

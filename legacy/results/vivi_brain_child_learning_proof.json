@@ -1,0 +1,7 @@
+{
+  "test_error_learning": true,
+  "test_pattern_discovery": true,
+  "test_use_discovered": true,
+  "test_gap_resolution": true,
+  "all_pass": true
+}

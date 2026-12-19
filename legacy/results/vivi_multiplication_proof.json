@@ -1,0 +1,11 @@
+{
+  "taught_accuracy": 1.0,
+  "unseen_accuracy": 1.0,
+  "taught_correct": 3,
+  "taught_total": 3,
+  "unseen_correct": 14,
+  "unseen_total": 14,
+  "control_passes": true,
+  "method": "repeated_addition (walk_sequence reused)",
+  "all_pass": true
+}

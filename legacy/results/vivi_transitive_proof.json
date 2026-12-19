@@ -1,0 +1,7 @@
+{
+  "direct_accuracy": 1.0,
+  "transitive_accuracy": 1.0,
+  "control_passes": true,
+  "transfer_passes": true,
+  "all_pass": true
+}
