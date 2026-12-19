@@ -1,0 +1,26 @@
+{
+ "accept": {"min_ari": 0.8, "ratio_lo": 0.8, "ratio_hi": 1.25,
+            "seed_share": 0.9, "max_collapse_share": 0.05, "max_ari_jump": 0.15, "min_coverage": 0.9},
+ "dev": {"seed_base": 100000, "seeds_per_world": 20, "worlds": {
+   "m080": {"kinds": 8, "n_inf": 6, "m": 0.8},
+   "m100": {"kinds": 8, "n_inf": 6, "m": 1.0},
+   "m120": {"kinds": 8, "n_inf": 6, "m": 1.2},
+   "m150": {"kinds": 8, "n_inf": 6, "m": 1.5},
+   "extra2": {"kinds": 8, "n_inf": 6, "extra": 2, "m": 1.0},
+   "extra4": {"kinds": 8, "n_inf": 6, "extra": 4, "m": 1.0},
+   "repl1": {"kinds": 8, "n_inf": 6, "m": 1.0, "replace_inf": 1},
+   "imba": {"kinds": 8, "n_inf": 6, "m": 1.0, "imbalance": true},
+   "k4": {"kinds": 4, "n_inf": 6, "m": 1.0},
+   "k16": {"kinds": 16, "n_inf": 6, "m": 1.0},
+   "spread": {"kinds": 8, "n_inf": 6, "m": 1.0, "sigma_spread": 0.3},
+   "drift": {"kinds": 8, "n_inf": 6, "m": 1.0, "drift": 2.5}}},
+ "test": {"seed_base": 900000, "seeds_per_world": 30, "worlds": {
+   "t_m090": {"kinds": 8, "n_inf": 6, "m": 0.9},
+   "t_m110": {"kinds": 10, "n_inf": 5, "m": 1.1},
+   "t_m135": {"kinds": 6, "n_inf": 8, "m": 1.35},
+   "t_m145": {"kinds": 12, "n_inf": 6, "m": 1.45},
+   "t_extra3": {"kinds": 8, "n_inf": 6, "extra": 3, "m": 1.15},
+   "t_spread": {"kinds": 8, "n_inf": 6, "m": 1.25, "sigma_spread": 0.4},
+   "t_imba_extra": {"kinds": 10, "n_inf": 6, "extra": 2, "m": 1.1, "imbalance": true},
+   "t_k20": {"kinds": 20, "n_inf": 8, "m": 1.0}}}
+}
