@@ -51,4 +51,140 @@ def _logjoint(X, mu, v, s, logpi):
 
 def _ll(L):
     mx = L.max(1, keepdims=True)
-    return float((mx[:, 0] + np.log(np.exp(L - mx).sum(1)).sum())), mx
+    return float((mx[:, 0] + np.log(np.exp(L - mx).sum(1))).sum()), mx
+
+
+def _em(X, k, rng, scaled):
+    n, d = X.shape
+    mu = _kpp(X, k, rng)
+    v = np.maximum(X.var(0), _FLOOR)
+    s = np.ones(k); pi = np.full(k, 1.0 / k)
+    prev = -np.inf
+    for _ in range(_ITERS):
+        L = _logjoint(X, mu, v, s, np.log(pi))
+        ll, mx = _ll(L)
+        R = np.exp(L - mx); R /= R.sum(1, keepdims=True)
+        nk = R.sum(0) + 1e-12
+        mu = (R.T @ X) / nk[:, None]
+        diff2 = (X[:, None, :] - mu[None]) ** 2
+        v = np.maximum((diff2 * R[:, :, None] / s[None, :, None]).sum((0, 1)) / n,
+                       _FLOOR * max(X.var(0).max(), _FLOOR))
+        if scaled:
+            q = (diff2 / v).sum(2)
+            sk = (R * q).sum(0) / (d * np.maximum(nk - 1.0, 1.0))
+            sk = np.where(nk >= 2 * d, sk, 1.0)
+            sk = np.maximum(sk, 1e-6)
+            mask = nk >= 2 * d
+            if mask.any():
+                g = (nk[mask] / n * sk[mask]).sum() / max(nk[mask].sum() / n, 1e-12)
+                g = max(g, 1e-6)
+                sk = np.where(mask, sk / g, 1.0)
+                v = v * g
+            s = sk
+        pi = nk / n
+        if abs(ll - prev) <= _TOL * abs(ll):
+            break
+        prev = ll
+    L = _logjoint(X, mu, v, s, np.log(pi))
+    return _ll(L)[0], mu, v, s, pi
+
+
+def fit(X, rng=None):
+    """Возвращает (labels, mu, v, s, pi, scaled).
+
+    Обе семьи (tied и tied+масштаб) сравниваются по BIC.
+    В семье с масштабом s_k оценивается только при nk >= 2*d,
+    иначе s_k = 1 — малые понятия не подгоняют дисперсию.
+    """
+    rng = rng or np.random.default_rng(0)
+    n, d = X.shape
+    kmax = max(1, n // (d + 1))
+    best = None
+    for scaled in (False, True):
+        sbest = None
+        for k in range(1, kmax + 1):
+            cand = None
+            for _ in range(_RESTARTS):
+                r = _em(X, k, rng, scaled)
+                if cand is None or r[0] > cand[0]:
+                    cand = r
+            ll, mu, v, s, pi = cand
+            lab_tmp = _logjoint(X, mu, v, s, np.log(pi)).argmax(1)
+            nk = np.bincount(lab_tmp, minlength=k)
+            n_scale = int((nk >= 2 * d).sum()) if scaled else 0
+            p = k * d + (k - 1) + d + max(n_scale - 1, 0)
+            bic = -2 * ll + p * np.log(n)
+            if sbest is None or bic < sbest[0]:
+                sbest = (bic, mu, v, s, pi, k, scaled)
+            elif k > 2 * sbest[5]:
+                break
+        if best is None or sbest[0] < best[0]:
+            best = sbest
+    _, mu, v, s, pi, _k, scaled = best
+    lab = _logjoint(X, mu, v, s, np.log(pi)).argmax(1)
+    return lab, mu, v, s, pi, scaled
+
+
+class ConceptEngine:
+    def __init__(self, seed=0):
+        self.rng = np.random.default_rng(seed)
+        self.X, self.ids, self.arrival = [], [], []
+        self.mu = self.v = self.s = self.cid = None
+        self.next_id = 0
+        self._next_refit = 2
+        self._pending = 0
+        self.n_refits = 0
+        self.scaled = None
+
+    def observe(self, x):
+        x = np.asarray(x, float)
+        n = len(self.X) + 1
+        d = len(x)
+        cid = -1
+        if self.mu is not None:
+            z = (((x - self.mu) ** 2 / self.v).sum(1)) / self.s
+            j = int(z.argmin())
+            if z[j] <= chi2.ppf(1 - 1.0 / (n + 1), d):
+                cid = int(self.cid[j])
+        self.X.append(x); self.ids.append(cid); self.arrival.append(cid)
+        if cid < 0:
+            self._pending += 1
+        if n >= self._next_refit or self._pending >= d + 1:
+            self.consolidate()
+            self._next_refit = max(self._next_refit, 2 * n)
+        return cid
+
+    def consolidate(self):
+        X = np.array(self.X)
+        if len(X) < X.shape[1] + 1:
+            return
+        lab, mu, v, s, pi, scaled = fit(X, self.rng)
+        old = np.array(self.ids)
+        new_u = np.unique(lab); old_u = np.unique(old[old >= 0])
+        mapping = {}
+        if len(old_u):
+            M = np.array([[((lab == nu) & (old == ou)).sum() for ou in old_u] for nu in new_u])
+            rows, cols = linear_sum_assignment(-M)
+            for r, c in zip(rows, cols):
+                if M[r, c] > 0:
+                    mapping[new_u[r]] = old_u[c]
+        for nu in new_u:
+            if nu not in mapping:
+                mapping[nu] = self.next_id; self.next_id += 1
+        self.next_id = max(self.next_id, max(mapping.values()) + 1)
+        self.ids = [mapping[l] for l in lab]
+        self.mu = mu[new_u]; self.v = v; self.s = s[new_u]
+        self.cid = np.array([mapping[k] for k in new_u])
+        self.scaled = scaled
+        self._pending = 0
+        self.n_refits += 1
+
+
+def run_stream(X):
+    """{'final': метки после последней консолидации,
+        'online': метки, выданные при поступлении (-1 = «не знаю»)}"""
+    e = ConceptEngine()
+    for x in X:
+        e.observe(x)
+    e.consolidate()
+    return {"final": np.array(e.ids), "online": np.array(e.arrival)}
