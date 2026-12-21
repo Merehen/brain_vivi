@@ -1,0 +1,53 @@
+--- a/stand/run.py
++++ b/stand/run.py
+@@ -33,11 +33,18 @@
+     for sname in sorted(set(names)):
+         if ":" in sname:                     # пользовательская система "пакет.модуль:функция"
+             mod = sname.split(":", 1)[0]
+-            path = os.path.join(ROOT, *mod.split(".")) + ".py"
+-            if not os.path.exists(path):
+-                sys.exit(f"модуль системы {sname!r} не найден: {path}")
++            top = os.path.join(ROOT, mod.split(".")[0])
++            if os.path.isdir(top):           # весь пакет: движок может состоять из нескольких модулей
++                files = sorted(os.path.join(dp, f) for dp, dn, fn in os.walk(top)
+                               if "__pycache__" not in dp for f in fn if f.endswith(".py"))
++            elif os.path.exists(top + ".py"):
++                files = [top + ".py"]
++            else:
++                sys.exit(f"модуль системы {sname!r} не найден: {top}")
+             h.update(sname.encode())
+-            h.update(open(path, "rb").read())
++            for fpath in files:
++                h.update(os.path.relpath(fpath, ROOT).replace(os.sep, "/").encode())
++                h.update(open(fpath, "rb").read())
+     return h.hexdigest()
+ 
+ 
+@@ -129,17 +136,19 @@
+             done_keys = {k for k in res if k == w or k.startswith(w + "/")}
+             if done_keys and all(res[k].get("n_seeds", 0) >= n for k in done_keys):
+                continue                                   # мир уже готов — пропускаем (resume)
+-            seeds = list(ckpt["progress"].get(f"{sname}|{w}", []))
+-            if len(seeds):
+-                print(f"  продолжение {w} с зерна {len(seeds)}")
+-            futs = {pool.submit(_one, (sname, spec["seed_base"] + i, p)): i
+                    for i in range(len(seeds), n)}
++            key = f"{sname}|{w}"
++            seeds = {int(i): r for i, r in ckpt["progress"].get(key, [])}   # индекс зерна -> строка метрик
++            todo = [i for i in range(n) if i not in seeds]
++            if seeds:
++                print(f"  продолжение {w}: готово зёрен {len(seeds)} из {n}")
++            futs = {pool.submit(_one, (sname, spec["seed_base"] + i, p)): i for i in todo}
+             for fut in as_completed(futs):
+-                seeds.append(fut.result())
+-                ckpt["progress"][f"{sname}|{w}"] = seeds
++                seeds[futs[fut]] = fut.result()
++                ckpt["progress"][key] = [[i, seeds[i]] for i in sorted(seeds)]
+                 if on_update:
+                     on_update()
+-            for mode, agg in _summarize_world(seeds, acc).items():
++            assert sorted(seeds) == list(range(n)), "набор зёрен неполон или с повторами"
++            for mode, agg in _summarize_world([seeds[i] for i in range(n)], acc).items():
+                 res[w + ("/" + mode if mode else "")] = agg
+             ckpt["progress"].pop(f"{sname}|{w}", None)
+             ckpt["results"][sname] = res
