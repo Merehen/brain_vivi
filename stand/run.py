@@ -57,7 +57,7 @@ def load_system(name):
 
 
 def _one(args):
-    """Система возвращает метки либо словарь {режим: метрики}; режим 'online' оценивается
+    """Система возвращает метки либо словарь {режим: метки}; режим 'online' оценивается
     по score_online (с покрытием), остальные — по score."""
     sname, seed, p = args
     X, y = generate(seed, p)
@@ -218,3 +218,7 @@ def main():
                   f"cov={v['coverage']:.2f} ok={v['ok_share']:.2f} collapse={v['collapse_share']:.2f} "
                   f"{'OK' if v['accepted'] else 'FAIL'}")
     print("fingerprint", rep["fingerprint"][:16], "->", path)
+
+
+if __name__ == "__main__":
+    main()
