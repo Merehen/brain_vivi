@@ -19,7 +19,11 @@ from stand.metrics import score, score_online
 from stand import baselines
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SYSTEMS = {"gmm_bic": baselines.gmm_bic, "kmeans_sil": baselines.kmeans_sil,
+SYSTEMS = {"gmm_bic": baselines.gmm_bic,
+           "gmm_tied_bic": baselines.gmm_tied_bic,
+           "gmm_full_bic": baselines.gmm_full_bic,
+           "gmm_spherical_bic": baselines.gmm_spherical_bic,
+           "kmeans_sil": baselines.kmeans_sil,
            "single": baselines.single_cluster}
 
 
@@ -68,16 +72,22 @@ def _one(args):
         return {k: (score_online(y, v) if k.startswith("online") else score(y, v))
                 for k, v in out.items()}
     except Exception as e:
-        bad = {"ari": 0.0, "ratio": 0.0, "purity": 0.0, "collapse": True, "error": repr(e)}
+        bad = {"ari": 0.0, "ratio": 0.0, "purity": 0.0,
+               "kind_recall": 0.0, "strict": False,
+               "collapse": True, "error": repr(e)}
         return {"": bad}
 
 
 def _aggregate(rows, acc):
     good = [r["ari"] >= acc["min_ari"] and acc["ratio_lo"] <= r["ratio"] <= acc["ratio_hi"]
-            and r.get("coverage", 1.0) >= acc["min_coverage"] for r in rows]
+        and r.get("coverage", 1.0) >= acc["min_coverage"]
+        and r.get("kind_recall", 1.0) >= acc.get("min_kind_recall", 1.0)
+        for r in rows]
     return {"ari": float(np.mean([r["ari"] for r in rows])),
             "ratio": float(np.mean([r["ratio"] for r in rows])),
             "purity": float(np.mean([r["purity"] for r in rows])),
+        "kind_recall": float(np.mean([r.get("kind_recall", 1.0) for r in rows])),
+        "strict_share": float(np.mean([r.get("strict", True) for r in rows])),
             "collapse_share": float(np.mean([r["collapse"] for r in rows])),
             "coverage": float(np.mean([r.get("coverage", 1.0) for r in rows])),
             "ok_share": float(np.mean(good)),
@@ -160,22 +170,40 @@ def evaluate(cfg, phase, names, ckpt=None, on_update=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--phase", required=True, choices=["dev", "test"])
+    ap.add_argument("--phase", required=True,
+                    choices=["dev", "test", "test_v1_retired", "dev_v2", "test_v2"])
     ap.add_argument("--systems", default="gmm_bic,kmeans_sil,single")
     ap.add_argument("--partial", action="store_true",
                     help="test: контрольные точки по зёрнам и продолжение прерванного прогона")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--seeds", type=int, default=None,
+                    help="переопределить seeds_per_world для dev/dev_v2 smoke-прогона")
     a = ap.parse_args()
-    if a.partial and a.phase != "test":
-        sys.exit("--partial применяется только к фазе test")
+    if a.phase == "test":
+        sys.exit("старая фаза test снята с эксплуатации: используйте test_v1_retired для справки")
+    if a.phase == "test_v1_retired":
+        sys.exit("test v1 исторический; прямой прогон запрещён")
+    if a.partial and a.phase not in ("test", "test_v2"):
+        sys.exit("--partial применяется только к фазе test/test_v2")
     cfg = json.load(open(os.path.join(ROOT, "configs/worlds.json")))
+    if a.phase == "test_v2":
+        spec = cfg["test_v2"]
+        if (spec.get("seed_base") is None or spec.get("seeds_per_world") is None
+                or not spec.get("worlds")):
+            sys.exit("test_v2 не назначен пользователем: seed_base, seeds_per_world и worlds должны быть заданны и заморожены до запуска")
+    if a.seeds is not None:
+        if a.phase not in ("dev", "dev_v2"):
+            sys.exit("--seeds разрешён только для dev/dev_v2")
+        cfg[a.phase]["seeds_per_world"] = a.seeds
     names = a.systems.split(",")
     fp = fingerprint(names)
-    lock_path = os.path.join(ROOT, "reports/test.lock")
+    lock_path = os.path.join(ROOT,
+                             "reports/test_v2.lock" if a.phase == "test_v2"
+                             else "reports/test.lock")
 
     ckpt = {"results": {s: {} for s in names}, "progress": {}}
     ckpt_path, meta = None, None
-    if a.phase == "test":
+    if a.phase in ("test", "test_v2"):
         lock = json.load(open(lock_path)) if os.path.exists(lock_path) else None
         if lock is not None and lock.get("fingerprint") != fp and not a.force:
             sys.exit(f"код изменился после открытия test (замок {lock['fingerprint'][:16]}…, "
@@ -204,7 +232,7 @@ def main():
 
     res = evaluate(cfg, a.phase, names, ckpt,
                    on_update=(lambda: _save_ckpt(ckpt_path, meta, ckpt)) if ckpt_path else None)
-    if a.phase == "test" and fingerprint(names) != fp and not a.force:
+    if a.phase in ("test", "test_v2") and fingerprint(names) != fp and not a.force:
         sys.exit("код изменился в течение test-прогона — отчёт не записан.")
     rep = {"phase": a.phase, "fingerprint": fp, "systems": names, "results": res}
     path = os.path.join(ROOT, f"reports/{a.phase}_{int(time.time())}.json")
@@ -215,7 +243,9 @@ def main():
         print(f"== {s}: принято {sum(v['accepted'] for v in r.values())}/{len(r)} миров")
         for w, v in r.items():
             print(f"  {w:14} ARI={v['ari']:.2f} ratio={v['ratio']:.2f} pur={v['purity']:.2f} "
-                  f"cov={v['coverage']:.2f} ok={v['ok_share']:.2f} collapse={v['collapse_share']:.2f} "
+                  f"kr={v['kind_recall']:.2f} cov={v['coverage']:.2f} "
+                  f"ok={v['ok_share']:.2f} strict={v['strict_share']:.2f} "
+                  f"collapse={v['collapse_share']:.2f} "
                   f"{'OK' if v['accepted'] else 'FAIL'}")
     print("fingerprint", rep["fingerprint"][:16], "->", path)
 

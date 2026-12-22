@@ -1,0 +1,44 @@
+{
+ "phase": "scale",
+ "systems": [
+  "vivi.concepts:run_stream"
+ ],
+ "results": [
+  {
+   "N": 1000,
+   "seconds": [
+    19.483469836999575
+   ],
+   "seconds_mean": 19.483469836999575,
+   "seconds_p95": 19.483469836999575,
+   "refits": [
+    9
+   ],
+   "refits_unique": 1
+  },
+  {
+   "N": 10000,
+   "seconds": [
+    194.29153105099977
+   ],
+   "seconds_mean": 194.29153105099977,
+   "seconds_p95": 194.29153105099977,
+   "refits": [
+    12
+   ],
+   "refits_unique": 1
+  },
+  {
+   "N": 100000,
+   "seconds": [
+    1402.8346639939991
+   ],
+   "seconds_mean": 1402.8346639939991,
+   "seconds_p95": 1402.8346639939991,
+   "refits": [
+    15
+   ],
+   "refits_unique": 1
+  }
+ ]
+}

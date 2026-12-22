@@ -25,6 +25,8 @@ def generate(seed: int, p: dict):
     m = float(p.get("m", 1.0)); min_sep = float(p.get("min_sep", 6.0))
     n_per = int(p.get("n_per_kind", 50))
     spread = float(p.get("sigma_spread", 0.0))
+    imbalance = p.get("imbalance", False)
+    imbalance_factor = int(p.get("imbalance_factor", 10))
     box = 3.5 * max(1.0, (K / 8) ** (1.0 / d)) if d else 1.0
     means = []
     tries = 0
@@ -35,7 +37,8 @@ def generate(seed: int, p: dict):
             means.append(c)
     means = np.array(means)
     scales = np.exp(rng.normal(0, spread, K)) if spread > 0 else np.ones(K)
-    counts = [max(2, n_per // 10) if (p.get("imbalance") and k % 2) else n_per
+    factor = imbalance_factor if imbalance else 1
+    counts = [max(2, n_per // factor) if (imbalance and k % 2) else n_per
               for k in range(K)]
     labels = np.repeat(np.arange(K), counts)
     rng.shuffle(labels)
@@ -53,4 +56,23 @@ def generate(seed: int, p: dict):
         X[i, :d] = row
         if extra:
             X[i, d:] = rng.normal(0, m, extra)
+    corr = float(p.get("corr", 0.0))
+    if corr:
+            corr = float(np.clip(corr, -0.95, 0.95))
+            rho = np.full((d, d), corr)
+            rho[np.diag_indices(d)] = 1.0
+            try:
+                chol = np.linalg.cholesky(rho)
+                X[:, :d] = X[:, :d] @ chol.T
+            except np.linalg.LinAlgError:
+                pass
+    heavy_t = float(p.get("heavy_t", 0.0))
+    if heavy_t > 0:
+            X[:, :d] = X[:, :d] + rng.standard_t(heavy_t, size=X[:, :d].shape) * 0.35
+    heavy_t_mix = float(p.get("heavy_t_mix", 0.0))
+    if heavy_t_mix > 0:
+            t_scale = rng.standard_t(heavy_t_mix, size=(N, d))
+            scales = np.clip(1.0 + 0.35 * t_scale, 0.1, 4.0)
+            X[:, :d] = X[:, :d] * scales
+    X *= float(p.get("scale", 1.0))
     return X, labels

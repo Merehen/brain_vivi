@@ -1,6 +1,9 @@
 {
  "accept": {"min_ari": 0.8, "ratio_lo": 0.8, "ratio_hi": 1.25,
-            "seed_share": 0.9, "max_collapse_share": 0.05, "max_ari_jump": 0.15, "min_coverage": 0.9},
+            "seed_share": 0.9, "max_collapse_share": 0.05, "max_ari_jump": 0.15, "min_coverage": 0.9,
+            "min_kind_recall": 1.0},
+ "thresholds": {"scale_free_count_factor": 2.0, "online_confidence": 1.0,
+                "online_quantile_offset": 1.0},
  "dev": {"seed_base": 100000, "seeds_per_world": 20, "worlds": {
    "m080": {"kinds": 8, "n_inf": 6, "m": 0.8},
    "m100": {"kinds": 8, "n_inf": 6, "m": 1.0},
@@ -22,5 +25,21 @@
    "t_extra3": {"kinds": 8, "n_inf": 6, "extra": 3, "m": 1.15},
    "t_spread": {"kinds": 8, "n_inf": 6, "m": 1.25, "sigma_spread": 0.4},
    "t_imba_extra": {"kinds": 10, "n_inf": 6, "extra": 2, "m": 1.1, "imbalance": true},
-   "t_k20": {"kinds": 20, "n_inf": 8, "m": 1.0}}}
+   "t_k20": {"kinds": 20, "n_inf": 8, "m": 1.0}}},
+ "dev_v2": {"seed_base": 7100000, "seeds_per_world": 20, "worlds": {
+   "m090": {"kinds": 8, "n_inf": 6, "m": 0.9, "n_per_kind": 50},
+   "m150": {"kinds": 8, "n_inf": 6, "m": 1.5, "n_per_kind": 50},
+   "extra4": {"kinds": 8, "n_inf": 6, "extra": 4, "m": 1.0, "n_per_kind": 50},
+   "corr": {"kinds": 8, "n_inf": 6, "corr": 0.8, "m": 1.0, "n_per_kind": 50},
+   "heavy_t3": {"kinds": 8, "n_inf": 6, "heavy_t_mix": 3.0, "m": 1.0, "n_per_kind": 50},
+   "spread": {"kinds": 8, "n_inf": 6, "sigma_spread": 0.3, "m": 1.0, "n_per_kind": 50},
+   "drift": {"kinds": 8, "n_inf": 6, "drift": 2.5, "m": 1.0, "n_per_kind": 50},
+   "repl2": {"kinds": 8, "n_inf": 6, "replace_inf": 2, "m": 1.0, "n_per_kind": 50},
+   "k16": {"kinds": 16, "n_inf": 6, "m": 1.0, "n_per_kind": 50},
+   "imba10": {"kinds": 8, "n_inf": 6, "imbalance": true, "imbalance_factor": 10,
+              "m": 1.0, "n_per_kind": 100},
+   "imba15": {"kinds": 8, "n_inf": 6, "imbalance": true, "imbalance_factor": 15,
+              "m": 1.0, "n_per_kind": 100}}},
+ "test_v2": {"seed_base": null, "seeds_per_world": null, "worlds": {},
+             "_locked_by_user": true}
 }

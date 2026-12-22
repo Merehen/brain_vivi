@@ -26,12 +26,24 @@ from __future__ import annotations
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.stats import chi2
+import json
+import os
 
 _TOL = 1e-7
 _ITERS = 200
 _FLOOR = 1e-9
 _RESTARTS = 3
 _RESTARTS_WARM = 1
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+try:
+    _THRESHOLDS = json.load(open(os.path.join(ROOT, "configs/worlds.json")))["thresholds"]
+except Exception:
+    _THRESHOLDS = {"scale_free_count_factor": 2.0, "online_confidence": 1.0,
+                   "online_quantile_offset": 1.0}
+_SCALE_FREE_FACTOR = float(_THRESHOLDS["scale_free_count_factor"])
+_ONLINE_CONFIDENCE = float(_THRESHOLDS.get("online_confidence", 1.0))
+_ONLINE_OFFSET = float(_THRESHOLDS.get("online_quantile_offset", 1.0))
 
 
 def _kpp(X, k, rng):
@@ -57,7 +69,7 @@ def _ll(L):
     return float((mx[:, 0] + np.log(np.exp(L - mx).sum(1))).sum()), mx
 
 
-def _em(X, k, rng, scaled, init_mu=None):
+def _em(X, k, rng, scaled, init_mu=None, scale_free_factor=_SCALE_FREE_FACTOR):
     n, d = X.shape
     if init_mu is not None and len(init_mu) > 0:
         mu = np.empty((k, d))
@@ -83,9 +95,9 @@ def _em(X, k, rng, scaled, init_mu=None):
         if scaled:
             q = (diff2 / v).sum(2)
             sk = (R * q).sum(0) / (d * np.maximum(nk - 1.0, 1.0))
-            sk = np.where(nk >= 2 * d, sk, 1.0)
+            sk = np.where(nk >= scale_free_factor * d, sk, 1.0)
             sk = np.maximum(sk, 1e-6)
-            mask = nk >= 2 * d
+            mask = nk >= scale_free_factor * d
             if mask.any():
                 g = (nk[mask] / n * sk[mask]).sum() / max(nk[mask].sum() / n, 1e-12)
                 g = max(g, 1e-6)
@@ -100,7 +112,7 @@ def _em(X, k, rng, scaled, init_mu=None):
     return _ll(L)[0], mu, v, s, pi
 
 
-def fit(X, rng=None, prev_mu=None):
+def fit(X, rng=None, prev_mu=None, scale_free_factor=_SCALE_FREE_FACTOR):
     """Возвращает (labels, mu, v, s, pi, scaled).
 
     Обе семьи (tied и tied+масштаб) сравниваются по BIC.
@@ -116,13 +128,14 @@ def fit(X, rng=None, prev_mu=None):
         for k in range(1, kmax + 1):
             cand = None
             for _ in range(n_restarts):
-                r = _em(X, k, rng, scaled, init_mu=prev_mu)
+                r = _em(X, k, rng, scaled, init_mu=prev_mu,
+                        scale_free_factor=scale_free_factor)
                 if cand is None or r[0] > cand[0]:
                     cand = r
             ll, mu, v, s, pi = cand
             lab_tmp = _logjoint(X, mu, v, s, np.log(pi)).argmax(1)
             nk = np.bincount(lab_tmp, minlength=k)
-            n_scale = int((nk >= 2 * d).sum()) if scaled else 0
+            n_scale = int((nk >= scale_free_factor * d).sum()) if scaled else 0
             p = k * d + (k - 1) + d + max(n_scale - 1, 0)
             bic = -2 * ll + p * np.log(n)
             if sbest is None or bic < sbest[0]:
@@ -137,7 +150,9 @@ def fit(X, rng=None, prev_mu=None):
 
 
 class ConceptEngine:
-    def __init__(self, seed=0):
+    def __init__(self, seed=0, scale_free_factor=_SCALE_FREE_FACTOR,
+                 online_confidence=_ONLINE_CONFIDENCE,
+                 online_quantile_offset=_ONLINE_OFFSET):
         self.rng = np.random.default_rng(seed)
         self.X, self.ids, self.arrival = [], [], []
         self.mu = self.v = self.s = self.cid = None
@@ -146,6 +161,9 @@ class ConceptEngine:
         self._pending = 0
         self.n_refits = 0
         self.scaled = None
+        self.scale_free_factor = scale_free_factor
+        self.online_confidence = online_confidence
+        self.online_quantile_offset = online_quantile_offset
 
     def observe(self, x):
         x = np.asarray(x, float)
@@ -156,7 +174,8 @@ class ConceptEngine:
             # Tied-метрика: без деления на s_k
             z = ((x - self.mu) ** 2 / self.v).sum(1)
             j = int(z.argmin())
-            if z[j] <= chi2.ppf(1 - 1.0 / (n + 1), d):
+            tail = (self.online_confidence / (n + self.online_quantile_offset))
+            if z[j] <= chi2.ppf(1 - tail, d):
                 cid = int(self.cid[j])
         self.X.append(x); self.ids.append(cid); self.arrival.append(cid)
         if cid < 0:
@@ -171,7 +190,8 @@ class ConceptEngine:
         if len(X) < X.shape[1] + 1:
             return
         prev_mu = self.mu
-        lab, mu, v, s, pi, scaled = fit(X, self.rng, prev_mu=prev_mu)
+        lab, mu, v, s, pi, scaled = fit(
+            X, self.rng, prev_mu=prev_mu, scale_free_factor=self.scale_free_factor)
         old = np.array(self.ids)
         new_u = np.unique(lab); old_u = np.unique(old[old >= 0])
         mapping = {}

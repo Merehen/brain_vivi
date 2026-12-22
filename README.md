@@ -24,6 +24,10 @@
 ```bash
 python3 -m stand.run --phase dev --systems gmm_bic,kmeans_sil,vivi.concepts:run_stream
 python3 -m stand.run --phase test --partial --systems vivi.concepts:run_stream   # один раз
+python3 -m stand.run --phase dev_v2 --systems gmm_bic,gmm_tied_bic,gmm_full_bic,gmm_spherical_bic,kmeans_sil,single,vivi.concepts:run_stream
+python3 -m stand.run --phase test_v2 --partial --systems gmm_bic,gmm_tied_bic,gmm_full_bic,gmm_spherical_bic,kmeans_sil,single,vivi.concepts:run_stream
+python3 -m stand.sensitivity --seeds 6
+python3 -m stand.scale_bench --repeat 3
 ```
 
 - Замок `reports/test.lock` включает код всего пакета каждой прогоняемой
