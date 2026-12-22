@@ -28,6 +28,7 @@ from scipy.optimize import linear_sum_assignment
 from scipy.stats import chi2
 import json
 import os
+from sklearn.mixture import GaussianMixture
 
 _TOL = 1e-7
 _ITERS = 200
@@ -113,10 +114,10 @@ def _em(X, k, rng, scaled, init_mu=None, scale_free_factor=_SCALE_FREE_FACTOR):
 
 
 def fit(X, rng=None, prev_mu=None, scale_free_factor=_SCALE_FREE_FACTOR):
-    """Возвращает (labels, mu, v, s, pi, scaled).
+    """Возвращает (labels, mu, v, s, pi, scaled, covariance_type).
 
-    Обе семьи (tied и tied+масштаб) сравниваются по BIC.
-    prev_mu: центры прошлой консолидации для warm start.
+    Сравниваются диагональные tied/масштабированные семьи и tied-полная
+    ковариация. prev_mu используется как warm start для консолидации.
     """
     rng = rng or np.random.default_rng(0)
     n, d = X.shape
@@ -143,10 +144,40 @@ def fit(X, rng=None, prev_mu=None, scale_free_factor=_SCALE_FREE_FACTOR):
             elif k > 2 * sbest[5]:
                 break
         if best is None or sbest[0] < best[0]:
-            best = sbest
-    _, mu, v, s, pi, _k, scaled = best
-    lab = _logjoint(X, mu, v, s, np.log(pi)).argmax(1)
-    return lab, mu, v, s, pi, scaled
+            best = (sbest[0], sbest[1], sbest[2], sbest[3],
+                    sbest[4], sbest[5], sbest[6], "diag")
+
+    if n > d + 1:
+        ftbest = None
+        for k in range(1, kmax + 1):
+            kwargs = dict(n_components=k, covariance_type="tied",
+                          reg_covar=1e-6, random_state=int(rng.integers(0, 2**31)),
+                          n_init=1, max_iter=_ITERS)
+            if prev_mu is not None and len(prev_mu) >= k:
+                kwargs.update(init_params="random", means_init=np.array(prev_mu[:k]))
+            gmm = GaussianMixture(**kwargs).fit(X)
+            ll = float(gmm.score(X) * n)
+            cov = gmm.covariances_
+            p = k * d + (k - 1) + d * (d + 1) // 2
+            bic = -2 * ll + p * np.log(n)
+            if ftbest is None or bic < ftbest[0]:
+                ftbest = (bic, gmm.means_, cov, np.ones(k),
+                          gmm.weights_, k, False, "tied_full")
+            elif k > 2 * ftbest[5]:
+                break
+        if ftbest is not None and ftbest[0] < best[0]:
+            best = ftbest
+
+    _, mu, v, s, pi, _k, scaled, covariance_type = best
+    if covariance_type == "tied_full":
+        diff = X[:, None, :] - mu[None, :, :]
+        inv = np.linalg.pinv(v)
+        q = np.einsum("nkd,dj,nkj->nk", diff, inv, diff)
+        lab = np.argmax(np.log(pi)[None, :] - 0.5 * (q + d * np.log(2 * np.pi)
+                        + np.linalg.slogdet(v)[1]), axis=1)
+    else:
+        lab = _logjoint(X, mu, v, s, np.log(pi)).argmax(1)
+    return lab, mu, v, s, pi, scaled, covariance_type
 
 
 class ConceptEngine:
@@ -161,6 +192,7 @@ class ConceptEngine:
         self._pending = 0
         self.n_refits = 0
         self.scaled = None
+        self.covariance_type = "diag"
         self.scale_free_factor = scale_free_factor
         self.online_confidence = online_confidence
         self.online_quantile_offset = online_quantile_offset
@@ -171,8 +203,12 @@ class ConceptEngine:
         d = len(x)
         cid = -1
         if self.mu is not None:
-            # Tied-метрика: без деления на s_k
-            z = ((x - self.mu) ** 2 / self.v).sum(1)
+            diff = x - self.mu
+            if self.covariance_type == "tied_full":
+                inv = np.linalg.pinv(self.v)
+                z = np.einsum("kd,dj,kj->k", diff, inv, diff)
+            else:
+                z = ((diff ** 2) / self.v).sum(1)
             j = int(z.argmin())
             tail = (self.online_confidence / (n + self.online_quantile_offset))
             if z[j] <= chi2.ppf(1 - tail, d):
@@ -190,7 +226,7 @@ class ConceptEngine:
         if len(X) < X.shape[1] + 1:
             return
         prev_mu = self.mu
-        lab, mu, v, s, pi, scaled = fit(
+        lab, mu, v, s, pi, scaled, covariance_type = fit(
             X, self.rng, prev_mu=prev_mu, scale_free_factor=self.scale_free_factor)
         old = np.array(self.ids)
         new_u = np.unique(lab); old_u = np.unique(old[old >= 0])
@@ -209,6 +245,7 @@ class ConceptEngine:
         self.mu = mu[new_u]; self.v = v; self.s = s[new_u]
         self.cid = np.array([mapping[k] for k in new_u])
         self.scaled = scaled
+        self.covariance_type = covariance_type
         self._pending = 0
         self.n_refits += 1
 
