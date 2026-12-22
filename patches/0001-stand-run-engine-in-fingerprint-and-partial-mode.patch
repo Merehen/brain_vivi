@@ -1,0 +1,221 @@
+--- a/stand/run.py
++++ b/stand/run.py
+@@ -1,11 +1,18 @@
+-"""Прогон стенда: python3 -m stand.run --phase dev|test --systems gmm_bic,kmeans_sil
++"""Прогон стенда: python3 -m stand.run --phase dev|test [--partial] --systems gmm_bic,kmeans_sil
+ 
+-test: открывается один раз; перед прогоном пишется reports/test.lock с хешем
+-конфига и кода стенда, повторный запуск отказывает (--force только осознанно).
++test открывается один раз: перед прогоном пишется reports/test.lock с хешем
++конфига, кода стенда и КОДА ПРОГОНЯЕМЫХ СИСТЕМ — движок входит в замок.
++Запуск test с кодом, отличающимся от замка, запрещён; повторный полный прогон
++запрещён (--force только осознанно).
++
++--partial (только test): после каждого зерна пишется контрольная точка
++reports/test_partial_<epoch>.json (поля partial, results, progress по зёрнам).
++Прерванный прогон продолжается повторным запуском той же команды: готовые
++миры пропускаются, начатый мир докручивается с сохранённого зерна.
+"""
+from __future__ import annotations
+-import argparse, hashlib, json, os, sys, time
+-from concurrent.futures import ProcessPoolExecutor
++import argparse, hashlib, json, os, re, sys, time
++from concurrent.futures import ProcessPoolExecutor, as_completed
+ import numpy as np
+from stand.worlds import generate
+from stand.metrics import score, score_online
+@@ -16,11 +23,21 @@
+           "single": baselines.single_cluster}
+ 
+ 
+-def fingerprint():
++def fingerprint(names=()):
++    """Хеш конфигурации, кода стенда и кода всех пользовательских систем:
++    движок и любая система, влияющая на результат, входят в замок."""
+     h = hashlib.sha256()
+     for f in ("configs/worlds.json", "stand/worlds.py", "stand/metrics.py",
+               "stand/baselines.py", "stand/run.py"):
+         h.update(open(os.path.join(ROOT, f), "rb").read())
++    for sname in sorted(set(names)):
++        if ":" in sname:                     # пользовательская система "пакет.модуль:функция"
++            mod = sname.split(":", 1)[0]
++            path = os.path.join(ROOT, *mod.split(".")) + ".py"
++            if not os.path.exists(path):
++                sys.exit(f"модуль системы {sname!r} не найден: {path}")
++            h.update(sname.encode())
++            h.update(open(path, "rb").read())
+     return h.hexdigest()
+ 
+ 
+@@ -48,26 +65,86 @@
+         return {"": bad}
+ 
+ 
+-def evaluate(cfg, phase, names):
+-    spec = cfg[phase]; acc = cfg["accept"]; out = {}
++def _aggregate(rows, acc):
++    good = [r["ari"] >= acc["min_ari"] and acc["ratio_lo"] <= r["ratio"] <= acc["ratio_hi"]
++            and r.get("coverage", 1.0) >= acc["min_coverage"] for r in rows]
++    return {"ari": float(np.mean([r["ari"] for r in rows])),
++            "ratio": float(np.mean([r["ratio"] for r in rows])),
++            "purity": float(np.mean([r["purity"] for r in rows])),
++            "collapse_share": float(np.mean([r["collapse"] for r in rows])),
++            "coverage": float(np.mean([r.get("coverage", 1.0) for r in rows])),
++            "ok_share": float(np.mean(good)),
++            "accepted": bool(np.mean(good) >= acc["seed_share"]
++                             and np.mean([r["collapse"] for r in rows]) <= acc["max_collapse_share"]),
++            "n_seeds": len(rows)}
++
++
++def _summarize_world(seed_outputs, acc):
++    """Агрегаты по всем режимам мира; формулы совпадают с исходным evaluate."""
++    res = {}
++    for mode in sorted({k for a in seed_outputs for k in a}):
++        rows = [a.get(mode, a.get("")) for a in seed_outputs]
++        res[mode] = _aggregate(rows, acc)
++    return res
++
++
++def _save_ckpt(path, meta, ckpt, done=False):
++    """Атомарная запись контрольной точки (tmp + rename), чтобы прерывание
++    не оставляло битый файл."""
++    d = dict(meta)
++    d.update({"partial": not done, "results": ckpt["results"], "progress": ckpt["progress"]})
++    if done:
++        d["done"] = True
++    tmp = path + ".tmp"
++    json.dump(d, open(tmp, "w"), indent=1)
++    os.replace(tmp, path)
++
++
++def _find_partial(fp, names):
++    """Новейшая незавершённая контрольная точка с тем же fingerprint и набором систем."""
++    rep = os.path.join(ROOT, "reports")
++    best = None
++    for fn in sorted(os.listdir(rep)):
++        if not re.fullmatch(r"test_partial_\d+\.json", fn):
++            continue
++        try:
++            d = json.load(open(os.path.join(rep, fn)))
++        except Exception:
++            continue
++        if (d.get("fingerprint") == fp and set(d.get("systems", [])) == set(names)
++                and not d.get("done")):
++            best = (fn, d)
++    return best
++
++
++def evaluate(cfg, phase, names, ckpt=None, on_update=None):
++    spec = cfg[phase]; acc = cfg["accept"]
++    ckpt = ckpt or {"results": {s: {} for s in names}, "progress": {}}
++    out = {s: dict(ckpt["results"].get(s, {})) for s in names}
+     with ProcessPoolExecutor() as pool:
+       for sname in names:
+-        res = {}
++        res = out[sname]
+         for w, p in spec["worlds"].items():
+-            jobs = [(sname, spec["seed_base"] + i, p) for i in range(spec["seeds_per_world"])]
+-            allrows = list(pool.map(_one, jobs))
+-            for mode in sorted({k for a in allrows for k in a}):
+-              rows = [a.get(mode, a.get("")) for a in allrows]
+-              good = [r["ari"] >= acc["min_ari"] and acc["ratio_lo"] <= r["ratio"] <= acc["ratio_hi"]
+-                      and r.get("coverage", 1.0) >= acc["min_coverage"] for r in rows]
+-              res[w + ("/" + mode if mode else "")] = {"ari": float(np.mean([r["ari"] for r in rows])),
+-                      "ratio": float(np.mean([r["ratio"] for r in rows])),
+-                      "purity": float(np.mean([r["purity"] for r in rows])),
+-                      "collapse_share": float(np.mean([r["collapse"] for r in rows])),
+-                      "coverage": float(np.mean([x.get("coverage", 1.0) for x in rows])),
+-                      "ok_share": float(np.mean(good)),
+-                      "accepted": bool(np.mean(good) >= acc["seed_share"]
+-                                       and np.mean([r["collapse"] for r in rows]) <= acc["max_collapse_share"])}
++            n = spec["seeds_per_world"]
++            done_keys = {k for k in res if k == w or k.startswith(w + "/")}
++            if done_keys and all(res[k].get("n_seeds", 0) >= n for k in done_keys):
++                continue                                   # мир уже готов — пропускаем (resume)
++            seeds = list(ckpt["progress"].get(f"{sname}|{w}", []))
++            if len(seeds):
++                print(f"  продолжение {w} с зерна {len(seeds)}")
++            futs = {pool.submit(_one, (sname, spec["seed_base"] + i, p)): i
++                    for i in range(len(seeds), n)}
+            for fut in as_completed(futs):
+                seeds.append(fut.result())
+                ckpt["progress"][f"{sname}|{w}"] = seeds
+                if on_update:
+                    on_update()
+            for mode, agg in _summarize_world(seeds, acc).items():
+                res[w + ("/" + mode if mode else "")] = agg
+            ckpt["progress"].pop(f"{sname}|{w}", None)
+            ckpt["results"][sname] = res
+            if on_update:
+                on_update()
+        out[sname] = res
+    return out
+ 
+@@ -76,23 +153,59 @@
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--phase", required=True, choices=["dev", "test"])
+    ap.add_argument("--systems", default="gmm_bic,kmeans_sil,single")
++    ap.add_argument("--partial", action="store_true",
++                    help="test: контрольные точки по зёрнам и продолжение прерванного прогона")
+    ap.add_argument("--force", action="store_true")
+    a = ap.parse_args()
++    if a.partial and a.phase != "test":
++        sys.exit("--partial применяется только к фазе test")
+    cfg = json.load(open(os.path.join(ROOT, "configs/worlds.json")))
+-    lock = os.path.join(ROOT, "reports/test.lock")
++    names = a.systems.split(",")
++    fp = fingerprint(names)
++    lock_path = os.path.join(ROOT, "reports/test.lock")
++
++    ckpt = {"results": {s: {} for s in names}, "progress": {}}
++    ckpt_path, meta = None, None
+    if a.phase == "test":
+-        if os.path.exists(lock) and not a.force:
+-            sys.exit("test уже открыт (reports/test.lock). Повтор запрещён.")
+-        json.dump({"fingerprint": fingerprint(), "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+-                  open(lock, "w"))
+-    res = evaluate(cfg, a.phase, a.systems.split(","))
+-    rep = {"phase": a.phase, "fingerprint": fingerprint(), "results": res}
++        lock = json.load(open(lock_path)) if os.path.exists(lock_path) else None
++        if lock is not None and lock.get("fingerprint") != fp and not a.force:
++            sys.exit(f"код изменился после открытия test (замок {lock['fingerprint'][:16]}…, "
++                     f"сейчас {fp[:16]}…). Отказ.")
++        if lock is None:
++            json.dump({"fingerprint": fp, "systems": names,
++                       "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, open(lock_path, "w"))
++        elif not a.partial and not a.force:
++            sys.exit("test уже открыт (reports/test.lock). Повтор запрещён; "
++                     "продолжение прерванного прогона — --partial.")
++        if a.partial:
++            meta = {"phase": "test", "fingerprint": fp, "systems": names}
++            found = _find_partial(fp, names)
++            if lock is not None and found is None:
++                sys.exit("test уже открыт, но незавершённой совместимой контрольной "
++                         "точки нет. Отказ.")
++            if found:
++                fn, d = found
++                ckpt_path = os.path.join(ROOT, "reports", fn)
++                ckpt = {"results": d.get("results", {}), "progress": d.get("progress", {})}
++                ready = sum(len(v) for v in ckpt["results"].values())
++                print(f"продолжение контрольной точки {fn}: готово агрегатов {ready}")
++            else:
++                ckpt_path = os.path.join(ROOT, f"reports/test_partial_{int(time.time())}.json")
++                _save_ckpt(ckpt_path, meta, ckpt)   # точка существует с самого начала прогона
++
++    res = evaluate(cfg, a.phase, names, ckpt,
++                   on_update=(lambda: _save_ckpt(ckpt_path, meta, ckpt)) if ckpt_path else None)
++    if a.phase == "test" and fingerprint(names) != fp and not a.force:
++        sys.exit("код изменился в течение test-прогона — отчёт не записан.")
++    rep = {"phase": a.phase, "fingerprint": fp, "systems": names, "results": res}
+    path = os.path.join(ROOT, f"reports/{a.phase}_{int(time.time())}.json")
+    json.dump(rep, open(path, "w"), indent=1)
++    if ckpt_path:
++        _save_ckpt(ckpt_path, meta, ckpt, done=True)
+    for s, r in res.items():
+        print(f"== {s}: принято {sum(v['accepted'] for v in r.values())}/{len(r)} миров")
+        for w, v in r.items():
+-            print(f"  {w:10} ARI={v['ari']:.2f} ratio={v['ratio']:.2f} pur={v['purity']:.2f} "
++            print(f"  {w:14} ARI={v['ari']:.2f} ratio={v['ratio']:.2f} pur={v['purity']:.2f} "
+                  f"cov={v['coverage']:.2f} ok={v['ok_share']:.2f} collapse={v['collapse_share']:.2f} "
+                  f"{'OK' if v['accepted'] else 'FAIL'}")
+    print("fingerprint", rep["fingerprint"][:16], "->", path)

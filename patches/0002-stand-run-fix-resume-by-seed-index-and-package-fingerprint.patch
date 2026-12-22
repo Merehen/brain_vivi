@@ -10,7 +10,7 @@
 +            top = os.path.join(ROOT, mod.split(".")[0])
 +            if os.path.isdir(top):           # весь пакет: движок может состоять из нескольких модулей
 +                files = sorted(os.path.join(dp, f) for dp, dn, fn in os.walk(top)
-                               if "__pycache__" not in dp for f in fn if f.endswith(".py"))
++                               if "__pycache__" not in dp for f in fn if f.endswith(".py"))
 +            elif os.path.exists(top + ".py"):
 +                files = [top + ".py"]
 +            else:
@@ -26,12 +26,12 @@
 @@ -129,17 +136,19 @@
              done_keys = {k for k in res if k == w or k.startswith(w + "/")}
              if done_keys and all(res[k].get("n_seeds", 0) >= n for k in done_keys):
-                continue                                   # мир уже готов — пропускаем (resume)
+                 continue                                   # мир уже готов — пропускаем (resume)
 -            seeds = list(ckpt["progress"].get(f"{sname}|{w}", []))
 -            if len(seeds):
 -                print(f"  продолжение {w} с зерна {len(seeds)}")
 -            futs = {pool.submit(_one, (sname, spec["seed_base"] + i, p)): i
-                    for i in range(len(seeds), n)}
+-                    for i in range(len(seeds), n)}
 +            key = f"{sname}|{w}"
 +            seeds = {int(i): r for i, r in ckpt["progress"].get(key, [])}   # индекс зерна -> строка метрик
 +            todo = [i for i in range(n) if i not in seeds]
