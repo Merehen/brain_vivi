@@ -2,7 +2,7 @@
  "accept": {"min_ari": 0.8, "ratio_lo": 0.8, "ratio_hi": 1.25,
             "seed_share": 0.9, "max_collapse_share": 0.05, "max_ari_jump": 0.15, "min_coverage": 0.9,
             "min_kind_recall": 1.0},
- "thresholds": {"scale_free_count_factor": 2.0, "online_confidence": 1.0,
+ "thresholds": {"scale_free_count_factor": 2.0, "online_confidence": 0.25,
                 "online_quantile_offset": 1.0},
  "dev": {"seed_base": 100000, "seeds_per_world": 20, "worlds": {
    "m080": {"kinds": 8, "n_inf": 6, "m": 0.8},
